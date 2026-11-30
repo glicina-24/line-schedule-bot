@@ -4,9 +4,8 @@
  * 入口
  *   - createWeeklyPoll   : 毎週金曜20時（トリガー）翌週月〜日の投票を作成し、前回を終了
  *   - postWeeklySummary  : 毎週日曜20時（トリガー）受付中の投票を集計して投稿
- *   - doPost             : LINE Webhook（参加ボタン / グループ参加・退出）
- *   - doGet              : 回答画面（answer.html + style.html）を返す。?p=投票ID
- *       画面からは google.script.run で apiGetState / apiSubmit を呼ぶ
+ *   - doPost             : ① LINE Webhook（参加ボタン / グループ参加・退出）
+ *                          ② 回答画面（GitHub Pages の LIFF）からのAPI（action: get / submit）
  *
  * 初回だけ手動で実行するもの
  *   - setupSheets        : polls / members / votes シートを作る
@@ -16,11 +15,10 @@
  * 予備（手動実行）
  *   - repostCurrentPoll  : 受付中の投票を投稿し直す（金曜の push が失敗したとき）
  *   - testSummaryLog     : 集計文をログに出すだけ（送信しない）
- *   - showWebAppUrl      : 回答画面のURLをログに出す
  *
  * スクリプトプロパティ
  *   CHANNEL_ACCESS_TOKEN（必須） / GROUP_ID（未設定なら最初に届いたグループのIDを自動保存）
- *   WEBAPP_URL（必須。ウェブアプリの /exec のURL。/dev は不可）
+ *   LIFF_ID（必須。回答画面のLIFF ID） / LOGIN_CHANNEL_ID（必須。LIFFを作ったLINEログインチャネルのチャネルID）
  *   SPREADSHEET_ID（スプレッドシートに紐づかないスクリプトの場合のみ）
  */
 
@@ -43,61 +41,90 @@ const MSG = {
 const LINE_API = 'https://api.line.me/v2/bot';
 const MAX_TEXT = 4800; // LINEのテキスト上限5,000文字に余裕を持たせる
 
-// ===== 回答画面（Webページ） =====
-function doGet(e) {
-  return HtmlService.createTemplateFromFile('answer') // テンプレートとして読み、style.html を差し込む
-    .evaluate()
-    .setTitle('日程調整')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-}
-
-/** answer.html から <?!= include_('style'); ?> で呼ぶ。別のHTMLファイルの中身をそのまま差し込む */
-function include_(name) {
-  return HtmlService.createHtmlOutputFromFile(name).getContent();
-}
-
+// ===== 回答画面（LIFF）API =====
 /**
- * 画面表示用のデータを返す。
- * userId が空なら名前選択用に members だけ返す（state は自分の回答なしで作る）。
- * 戻り値: { ok, error?, members: [{id, name}], me: userId|'' , state? }
- *   error: 'no_poll' | 'not_member' | 'server'
+ * doPost から呼ぶ。画面は Content-Type: text/plain で JSON を送ってくる（CORSのプリフライトを避けるため）。
+ * リクエスト: { action: 'get' | 'submit', idToken, p?(投票ID), answers?({日付: OK/MAYBE/NG}) }
+ * レスポンス: { ok, error?, me?: {name}, saved?, state? }
+ *   error: 'auth' | 'not_member' | 'no_poll' | 'closed' | 'bad_request' | 'server'
  */
-function apiGetState(pollId, userId) {
+function handleApi_(req) {
   try {
-    const members = memberList_();
-    const poll = pollId ? findPoll_(String(pollId)) : findOpenPoll_();
-    if (!poll) return { ok: false, error: 'no_poll', members: members, me: '' };
+    const me = verifyIdToken_(req.idToken);
+    if (!me) return { ok: false, error: 'auth' };
+    const name = ensureMember_(me);
+    if (!name) return { ok: false, error: 'not_member' };
 
-    let me = String(userId || '');
-    if (me && !members.some(m => m.id === me)) {
-      return { ok: false, error: 'not_member', members: members, me: '', state: buildState_(poll.poll_id, '') };
+    const poll = req.p ? findPoll_(String(req.p)) : findOpenPoll_();
+    if (!poll) return { ok: false, error: 'no_poll', me: { name: name } };
+
+    if (req.action === 'get') {
+      return { ok: true, me: { name: name }, state: buildState_(poll.poll_id, me.userId) };
     }
-    return { ok: true, members: members, me: me, state: buildState_(poll.poll_id, me) };
+    if (req.action === 'submit') {
+      const result = saveVotes_(me.userId, poll.poll_id, req.answers || {});
+      const state = buildState_(poll.poll_id, me.userId);
+      if (typeof result === 'string') return { ok: false, error: result, me: { name: name }, state: state };
+      return { ok: true, saved: result, me: { name: name }, state: state };
+    }
+    return { ok: false, error: 'bad_request' };
   } catch (err) {
-    console.error('apiGetState failed', err && err.stack);
-    return { ok: false, error: 'server', members: [], me: '' };
-  }
-}
-
-/**
- * 「回答を送る」で、選んだ日の回答をまとめて保存する。
- * answers: { 'yyyy-MM-dd': 'OK' | 'MAYBE' | 'NG', ... }（変更した日だけ）
- * 戻り値: { ok, error?, saved?, state? }  error: 'not_member' | 'closed' | 'bad_request' | 'server'
- */
-function apiSubmit(pollId, userId, answers) {
-  try {
-    pollId = String(pollId || '');
-    userId = String(userId || '');
-    if (!memberList_().some(m => m.id === userId)) return { ok: false, error: 'not_member' };
-    const result = saveVotes_(userId, pollId, answers || {});
-    const poll = findPoll_(pollId);
-    const state = poll ? buildState_(pollId, userId) : null;
-    if (typeof result === 'string') return { ok: false, error: result, state: state };
-    return { ok: true, saved: result, state: state };
-  } catch (err) {
-    console.error('apiSubmit failed', err && err.stack);
+    console.error('api failed', err && err.stack);
     return { ok: false, error: 'server' };
   }
+}
+
+/**
+ * 回答できる人かを確かめ、表示名を返す（だめなら null）。
+ * 登録済みで active ならそのまま。未登録・退出済みの人は、Botのいるグループに今いる場合だけ登録する
+ * （LIFFのリンクがグループの外に出ても、外の人は回答できない）。
+ */
+function ensureMember_(me) {
+  const member = findMember_(me.userId);
+  if (member && String(member.active).toUpperCase() === 'TRUE') return member.display_name;
+  const groupId = prop_('GROUP_ID');
+  const profile = groupId ? lineFetch_('get', `/group/${groupId}/member/${me.userId}`) : null;
+  if (!profile) return null; // グループにいない
+  return registerMemberWithName_(me.userId, profile.displayName || me.name);
+}
+
+/** LIFFのIDトークンをLINEで検証し、本人の userId と名前を返す（失敗なら null） */
+function verifyIdToken_(idToken) {
+  if (!idToken) return null;
+  const cache = CacheService.getScriptCache();
+  const key = 'tok_' + Utilities.base64EncodeWebSafe(
+    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(idToken)));
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+
+  const res = UrlFetchApp.fetch('https://api.line.me/oauth2/v2.1/verify', {
+    method: 'post',
+    payload: { id_token: String(idToken), client_id: prop_('LOGIN_CHANNEL_ID') },
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) {
+    console.warn('IDトークン検証失敗: ' + res.getContentText());
+    return null;
+  }
+  const body = JSON.parse(res.getContentText());
+  const me = { userId: body.sub, name: body.name || '不明' };
+  cache.put(key, JSON.stringify(me), 600); // 10分キャッシュして2回目以降を速くする
+  return me;
+}
+
+/** 回答画面（LIFF）のURL。LIFF_ID がなければ投稿させずに止める */
+function liffUrl_() {
+  const id = String(prop_('LIFF_ID') || '').trim();
+  if (!id) throw new Error('スクリプトプロパティ LIFF_ID が未設定です。');
+  return `https://liff.line.me/${id}`;
+}
+
+function pollUrl_(pollId) {
+  return `${liffUrl_()}?p=${pollId}`;
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /**
@@ -159,30 +186,6 @@ function buildState_(pollId, userId) {
   };
 }
 
-/** 名前選択用: 有効なメンバーを登録順に {id, name} で返す */
-function memberList_() {
-  return activeMembers_().map(m => ({ id: m.user_id, name: m.display_name }));
-}
-
-/** 回答画面のURL。/exec で終わる WEBAPP_URL がなければ投稿させずに止める */
-function webAppUrl_() {
-  const url = String(prop_('WEBAPP_URL') || '').trim();
-  if (!url) throw new Error('スクリプトプロパティ WEBAPP_URL が未設定です。デプロイの /exec のURLを入れてください。');
-  if (!/\/exec$/.test(url)) {
-    throw new Error('WEBAPP_URL が /exec で終わっていません（' + url + '）。/dev はオーナーしか開けません。');
-  }
-  return url;
-}
-
-function pollUrl_(pollId) {
-  return `${webAppUrl_()}?p=${pollId}`;
-}
-
-function showWebAppUrl() {
-  console.log('WEBAPP_URL（プロパティ）: ' + (prop_('WEBAPP_URL') || '未設定'));
-  console.log('ScriptApp から取得したURL（/dev のことがあるので参考のみ）: ' + ScriptApp.getService().getUrl());
-}
-
 // ===== Webhook =====
 function doPost(e) {
   let body;
@@ -191,6 +194,7 @@ function doPost(e) {
   } catch (err) {
     return ok_();
   }
+  if (body.action) return json_(handleApi_(body)); // 回答画面（LIFF）から
   (body.events || []).forEach(ev => {
     try {
       handleEvent_(ev);
@@ -284,6 +288,10 @@ function activeMembers_() {
     .sort((a, b) => (a.registered_at < b.registered_at ? -1 : a.registered_at > b.registered_at ? 1 : a._row - b._row));
 }
 
+function findMember_(userId) {
+  return readRows_(sheet_(SHEET.MEMBERS), HEADERS.members).find(r => r.user_id === userId) || null;
+}
+
 function findOpenPoll_() {
   return readRows_(sheet_(SHEET.POLLS), HEADERS.polls).find(r => r.status === 'OPEN') || null;
 }
@@ -297,7 +305,7 @@ function fetchDisplayName_(userId) {
 
 // ===== 金曜: 投票作成 =====
 function createWeeklyPoll() {
-  webAppUrl_(); // URLの設定ミスなら、シートを変える前に止める
+  liffUrl_(); // LIFF_ID の設定ミスなら、シートを変える前に止める
   const today = todayStr_();
   const start = addDays_(today, daysUntilNextMonday_(today));
   const end = addDays_(start, 6);
@@ -353,7 +361,7 @@ function buildPollMessage_(pollId, start) {
         contents: [
           { type: 'text', text: '来週の日程調整', weight: 'bold', size: 'lg' },
           { type: 'text', text: title, size: 'md' },
-          { type: 'text', text: '「回答する」から各日の ⭕️ / △ / ❌ を選び、「回答を送る」を押してください。何度でも変更できます。', size: 'sm', color: '#666666', wrap: true, margin: 'md' },
+          { type: 'text', text: '「回答する」から各日の ○ / △ / × を選び、「回答を送る」を押してください。何度でも変更できます。', size: 'sm', color: '#666666', wrap: true, margin: 'md' },
         ],
       },
       footer: {
