@@ -56,7 +56,8 @@ async function openApp({ respond, inClient = true, loggedIn = true, initError = 
     requests.push({ url: u, headers: opt.headers, body });
     const res = respond ? respond(body) : { ok: true, me: { name: 'ゆうき' }, state: makeState() };
     if (res === 'network') throw new Error('Failed to fetch');
-    return { json: async () => res };
+    const text = typeof res === 'string' ? res : JSON.stringify(res); // 文字列ならそのまま返す（JSON 以外の応答）
+    return { status: 200, text: async () => text };
   };
   w.eval(APP_JS);
   await flush();
@@ -194,6 +195,12 @@ test('送信エラー: 通信できなかったときも選択を残してエラ
   await app.click('#submitBtn');
   assert.match(app.text('.notice.error'), /通信できませんでした/);
   assert.equal(app.text('#submitBtn'), '回答を送る（1日分）');
+});
+
+test('起動: GAS が JSON 以外（古いバージョンの "OK" など）を返したら、通信エラーと区別して表示する', async () => {
+  const app = await openApp({ respond: () => 'OK' });
+  assert.match(app.text('.notice.error'), /サーバーの応答を読み取れませんでした/);
+  assert.equal(app.$('#submitBar').hidden, true);
 });
 
 test('送信エラー: 投票が終了していたら選択を消し、ボタンを押せなくする', async () => {

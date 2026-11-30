@@ -19,6 +19,7 @@
     bad_request: '送信内容が正しくありません。',
     server: 'サーバーでエラーが起きました。少し待ってからもう一度お試しください。',
     network: '通信できませんでした。電波の良いところで、もう一度お試しください。',
+    bad_response: 'サーバーの応答を読み取れませんでした。管理者に連絡してください。',
     timeout: '応答がありません。電波の良いところで、もう一度お試しください。',
     init: 'LINEの準備に失敗しました。LINEアプリから開き直してください。',
   };
@@ -52,8 +53,15 @@
         body: JSON.stringify(Object.assign({ action: action, idToken: liff.getIDToken(), p: pollId }, extra)),
         signal: ctrl.signal,
       });
-      const data = await res.json();
-      return data && typeof data === 'object' ? data : { ok: false, error: 'server' };
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (e) { /* JSON 以外が返った */ }
+      if (!data || typeof data !== 'object') {
+        // 古いバージョンの GAS は "OK" だけを返す。エラーページ（HTML）のこともある
+        console.error(action, 'JSON ではない応答', res.status, text.slice(0, 200));
+        return { ok: false, error: 'bad_response' };
+      }
+      return data;
     } catch (e) {
       console.error(action, e);
       return { ok: false, error: e && e.name === 'AbortError' ? 'timeout' : 'network' };
@@ -67,7 +75,7 @@
     if (res.state) state = res.state;
     if (!res.ok) {
       message = { text: ERRORS[res.error] || ERRORS.server, error: true };
-      if (['auth', 'not_member', 'no_poll'].includes(res.error)) fatal = true;
+      if (['auth', 'not_member', 'no_poll', 'bad_response'].includes(res.error)) fatal = true;
     }
   }
 
