@@ -1,0 +1,11 @@
+{
+  "name": "line-schedule-bot",
+  "private": true,
+  "description": "LINE日程調整Bot（GAS + LIFF）",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1"
+  }
+}
