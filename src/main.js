@@ -14,7 +14,8 @@
  *
  * 予備（手動実行）
  *   - repostCurrentPoll  : 受付中の投票を投稿し直す（金曜の push が失敗したとき）
- *   - testSummaryLog     : 集計文をログに出すだけ（送信しない）
+ *   - repostSummary      : 受付中の投票の集計をすぐ投稿する（同じ日に集計済みでも送る）
+ *   - testSummaryLog     : 集計の Flex をログに出すだけ（送信しない）
  *
  * スクリプトプロパティ
  *   CHANNEL_ACCESS_TOKEN（必須） / GROUP_ID（未設定なら最初に届いたグループのIDを自動保存）
@@ -30,7 +31,8 @@ const HEADERS = {
   members: ['user_id', 'display_name', 'registered_at', 'active', 'updated_at'],
   votes: ['poll_id', 'user_id', 'date', 'answer', 'answered_at', 'updated_at'],
 };
-const ANSWERS = { OK: '⭕️', MAYBE: '△', NG: '❌' };
+// ○△× は絵文字（⭕️❌）にすると記号の △ と見た目がそろわないので、同じ書体の記号にする
+const ANSWERS = { OK: '○', MAYBE: '△', NG: '×' };
 const ANSWER_ORDER = ['OK', 'MAYBE', 'NG'];
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 const CANDIDATE_COUNT = 3;
@@ -39,7 +41,12 @@ const MSG = {
   JOINED_REPLY: name => `${name}さんを登録しました。`,
 };
 const LINE_API = 'https://api.line.me/v2/bot';
-const MAX_TEXT = 4800; // LINEのテキスト上限5,000文字に余裕を持たせる
+// 集計の Flex の色（回答画面 docs/style.css と同じ値）
+const THEME = {
+  green: '#06C755', text: '#222222', muted: '#777777', line: '#eeeeee',
+  OK: { fg: '#06a04a', bg: '#e3f6ea' }, MAYBE: { fg: '#c98a00', bg: '#fff3d1' }, zero: { fg: '#c4c8cd', bg: '#f3f4f5' },
+};
+const NO_CANDIDATE = '○・△の回答はまだありません';
 
 // ===== 回答画面（LIFF）API =====
 /**
@@ -160,26 +167,38 @@ function saveVotes_(userId, pollId, answers) {
   });
 }
 
-/** 画面表示用のデータ: 投票の情報、自分の回答、日付ごとの全員の回答と人数 */
-function buildState_(pollId, userId) {
-  const poll = findPoll_(pollId);
-  const members = activeMembers_();
-  const votes = readRows_(sheet_(SHEET.VOTES), HEADERS.votes).filter(v => v.poll_id === pollId);
+/** 日付ごとの全員の回答と人数（シートに触らない純粋な関数）。集計と回答画面で共通 */
+function tallyDays_(startDate, members, votes) {
   const answerOf = {};
   votes.forEach(v => { answerOf[v.date + '|' + v.user_id] = v.answer; });
-
   const days = [];
   for (let i = 0; i < 7; i++) {
-    const d = addDays_(poll.start_date, i);
+    const d = addDays_(startDate, i);
     const count = { OK: 0, MAYBE: 0, NG: 0, NONE: 0 };
     const people = members.map(m => {
       const a = ANSWERS[answerOf[d + '|' + m.user_id]] ? answerOf[d + '|' + m.user_id] : '';
       count[a || 'NONE']++;
-      return { name: m.display_name, answer: a, me: m.user_id === userId };
+      return { user_id: m.user_id, name: m.display_name, answer: a };
     });
-    const mine = userId && ANSWERS[answerOf[d + '|' + userId]] ? answerOf[d + '|' + userId] : '';
-    days.push({ date: d, label: shortDate_(d), mine: mine, count: count, people: people });
+    days.push({ date: d, count: count, people: people });
   }
+  return days;
+}
+
+/** 画面表示用のデータ: 投票の情報、自分の回答、日付ごとの全員の回答と人数 */
+function buildState_(pollId, userId) {
+  const poll = findPoll_(pollId);
+  const votes = readRows_(sheet_(SHEET.VOTES), HEADERS.votes).filter(v => v.poll_id === pollId);
+  const days = tallyDays_(poll.start_date, activeMembers_(), votes).map(day => {
+    const mine = day.people.find(p => p.user_id === userId);
+    return {
+      date: day.date,
+      label: shortDate_(day.date),
+      mine: userId && mine ? mine.answer : '',
+      count: day.count,
+      people: day.people.map(p => ({ name: p.name, answer: p.answer, me: p.user_id === userId })),
+    };
+  });
   return {
     poll: { id: poll.poll_id, label: `${shortDate_(poll.start_date)}〜${shortDate_(poll.end_date)}`, open: poll.status === 'OPEN' },
     days: days,
@@ -375,9 +394,20 @@ function buildPollMessage_(pollId, start) {
 
 // ===== 日曜: 集計 =====
 function postWeeklySummary() {
-  const texts = buildSummaryForOpenPoll_();
-  if (!texts) return;
-  push_(texts.map(t => ({ type: 'text', text: t })));
+  postSummary_(false);
+}
+
+/** 集計し直して投稿する（手動）。日曜の push が失敗したときや、回答が増えたあとに出し直したいとき */
+function repostSummary() {
+  if (!findOpenPoll_()) throw new Error('受付中の投票がありません');
+  postSummary_(true);
+}
+
+/** 集計を push し、summarized_at を入れる（同じ日の日曜のトリガーが二重に送らないように） */
+function postSummary_(ignoreDuplicate) {
+  const message = buildSummaryForOpenPoll_(ignoreDuplicate);
+  if (!message) return;
+  push_([message]);
   withLock_(() => {
     const sheet = sheet_(SHEET.POLLS);
     const poll = readRows_(sheet, HEADERS.polls).find(r => r.status === 'OPEN');
@@ -385,9 +415,12 @@ function postWeeklySummary() {
   });
 }
 
+/** 集計の Flex をログに出すだけ。出力を Flex Message Simulator に貼ると見た目を確認できる */
 function testSummaryLog() {
-  const texts = buildSummaryForOpenPoll_(true);
-  console.log(texts ? texts.join('\n\n----- 分割 -----\n\n') : '受付中の投票がありません');
+  const message = buildSummaryForOpenPoll_(true);
+  if (!message) { console.log('受付中の投票がありません'); return; }
+  console.log('altText: ' + message.altText);
+  console.log(JSON.stringify(message.contents));
 }
 
 function buildSummaryForOpenPoll_(ignoreDuplicate) {
@@ -402,69 +435,87 @@ function buildSummaryForOpenPoll_(ignoreDuplicate) {
   }
   const members = activeMembers_();
   const votes = readRows_(sheet_(SHEET.VOTES), HEADERS.votes).filter(v => v.poll_id === poll.poll_id);
-  return buildSummaryTexts_(poll, members, votes);
+  return buildSummaryMessage_(poll, members, votes);
 }
 
-/** 集計文を作る（シートに触らない純粋な関数） */
-function buildSummaryTexts_(poll, members, votes) {
-  const answerOf = {};
-  votes.forEach(v => { answerOf[v.date + '|' + v.user_id] = v.answer; });
-
-  const blocks = [];
-  const stats = [];
-  for (let i = 0; i < 7; i++) {
-    const d = addDays_(poll.start_date, i);
-    const count = { OK: 0, MAYBE: 0, NG: 0, NONE: 0 };
-    const lines = [`■${longDate_(d)}`];
-    members.forEach(m => {
-      const a = answerOf[d + '|' + m.user_id];
-      if (ANSWERS[a]) {
-        count[a]++;
-        lines.push(`${m.display_name}さん ${ANSWERS[a]}`);
-      } else {
-        count.NONE++;
-        lines.push(`${m.display_name}さん 未回答`);
-      }
-    });
-    lines.push(`集計　⭕️：${count.OK}人　△：${count.MAYBE}人　❌：${count.NG}人　未回答：${count.NONE}人`);
-    blocks.push(lines.join('\n'));
-    stats.push({ date: d, ok: count.OK, maybe: count.MAYBE });
-  }
-
-  // 有力候補日: ⭕️+△ の合計が多い順、同数なら ⭕️ が多い順、さらに同数なら日付順
-  const ranked = stats
-    .filter(s => s.ok + s.maybe > 0)
-    .sort((a, b) => (b.ok + b.maybe) - (a.ok + a.maybe) || b.ok - a.ok || (a.date < b.date ? -1 : 1))
+/** 有力候補日: ○+△ の合計が多い順、同数なら ○ が多い順、さらに同数なら日付順。○+△ が0の日は入れない */
+function rankCandidates_(days) {
+  return days
+    .filter(d => d.count.OK + d.count.MAYBE > 0)
+    .sort((a, b) => (b.count.OK + b.count.MAYBE) - (a.count.OK + a.count.MAYBE) || b.count.OK - a.count.OK || (a.date < b.date ? -1 : 1))
     .slice(0, CANDIDATE_COUNT);
-  const candidate = ['【有力候補日】'].concat(
-    ranked.length
-      ? ranked.map((s, i) => `${i + 1}. ${longDate_(s.date)}　⭕️${s.ok}人 △${s.maybe}人`)
-      : ['⭕️・△の回答がまだありません']
-  ).join('\n');
-
-  const header = `【集計】${shortDate_(poll.start_date)}〜${shortDate_(poll.end_date)}\n（次の投票が作成されるまで回答・変更できます）\n回答・変更: ${pollUrl_(poll.poll_id)}`;
-  return packTexts_([header].concat(blocks, [candidate]));
 }
 
-/** 段落を5,000文字以内のメッセージに詰める（1回の push は最大5通） */
-function packTexts_(paragraphs) {
-  const out = [];
-  let cur = '';
-  paragraphs.forEach(p => {
-    const next = cur ? cur + '\n\n' + p : p;
-    if (next.length > MAX_TEXT && cur) {
-      out.push(cur);
-      cur = p;
-    } else {
-      cur = next;
-    }
+/**
+ * 集計の Flex Message を作る（シートに触らない純粋な関数）。
+ * 見た目は回答画面に合わせ、有力候補日だけを載せる（日ごとの名前は回答画面の内訳で見る）。
+ */
+function buildSummaryMessage_(poll, members, votes) {
+  const days = tallyDays_(poll.start_date, members, votes);
+  const ranked = rankCandidates_(days);
+  // 回答済み: 7日のうち1日でも ○ / △ / × を付けた人
+  const answered = members.filter((m, i) => days.some(d => d.people[i].answer)).length;
+  const period = `${shortDate_(poll.start_date)}〜${shortDate_(poll.end_date)}`;
+  const top = ranked.length
+    ? '有力候補: ' + ranked.map(d => `${shortDate_(d.date)}${ANSWERS.OK}${d.count.OK}${ANSWERS.MAYBE}${d.count.MAYBE}`).join('、')
+    : NO_CANDIDATE;
+  return {
+    type: 'flex',
+    altText: `【途中集計】${period} ${top}`,
+    contents: summaryBubble_(poll, period, ranked, answered, members.length),
+  };
+}
+
+function summaryBubble_(poll, period, ranked, answered, total) {
+  const rows = [];
+  ranked.forEach((d, i) => {
+    if (i) rows.push({ type: 'separator', margin: 'md', color: THEME.line });
+    rows.push({
+      type: 'box', layout: 'horizontal', spacing: 'md', alignItems: 'center', margin: 'md',
+      contents: [
+        {
+          type: 'box', layout: 'vertical', width: '24px', height: '24px', cornerRadius: '12px', flex: 0,
+          backgroundColor: THEME.green, justifyContent: 'center',
+          contents: [{ type: 'text', text: String(i + 1), size: 'xs', weight: 'bold', color: '#ffffff', align: 'center' }],
+        },
+        { type: 'text', text: shortDate_(d.date), size: 'md', color: THEME.text, flex: 1 },
+        chip_('OK', d.count.OK),
+        chip_('MAYBE', d.count.MAYBE),
+      ],
+    });
   });
-  if (cur) out.push(cur);
-  if (out.length > 5) {
-    console.warn('集計文が長すぎるため5通目以降を切り詰めます');
-    return out.slice(0, 5);
-  }
-  return out;
+  if (!ranked.length) rows.push({ type: 'text', text: NO_CANDIDATE, size: 'sm', color: THEME.muted, margin: 'md' });
+
+  return {
+    type: 'bubble',
+    header: {
+      type: 'box', layout: 'vertical', backgroundColor: THEME.green, paddingAll: '16px',
+      contents: [
+        { type: 'text', text: '途中集計', size: 'lg', weight: 'bold', color: '#ffffff' },
+        { type: 'text', text: period, size: 'sm', color: '#ffffff', margin: 'xs' },
+      ],
+    },
+    body: {
+      type: 'box', layout: 'vertical', paddingAll: '16px',
+      contents: [{ type: 'text', text: '有力候補日', size: 'sm', color: THEME.muted }].concat(rows, [
+        { type: 'text', text: `回答済み ${answered} / ${total}人 ・ 次の投票まで変更できます`, size: 'xs', color: THEME.muted, wrap: true, margin: 'xl' },
+      ]),
+    },
+    footer: {
+      type: 'box', layout: 'vertical', paddingAll: '16px', paddingTop: '0px',
+      contents: [{ type: 'button', style: 'primary', color: THEME.green, action: { type: 'uri', label: '回答・内訳を見る', uri: pollUrl_(poll.poll_id) } }],
+    },
+  };
+}
+
+/** 回答画面の .chip にあたる人数の丸い札。幅をそろえて縦に並ぶようにし、0人のときは薄くする */
+function chip_(kind, n) {
+  const c = n ? THEME[kind] : THEME.zero;
+  return {
+    type: 'box', layout: 'horizontal', flex: 0, width: '52px', backgroundColor: c.bg, cornerRadius: '12px',
+    paddingTop: '2px', paddingBottom: '2px', justifyContent: 'center',
+    contents: [{ type: 'text', text: `${ANSWERS[kind]} ${n}`, size: 'sm', weight: 'bold', color: c.fg, flex: 0 }],
+  };
 }
 
 // ===== 導入時 =====
@@ -648,11 +699,6 @@ function daysUntilNextMonday_(dateStr) {
 function shortDate_(dateStr) {
   const [, m, d] = dateStr.split('-').map(Number);
   return `${m}/${d}（${WEEKDAYS[weekday_(dateStr)]}）`;
-}
-
-function longDate_(dateStr) {
-  const [, m, d] = dateStr.split('-').map(Number);
-  return `${m}月${d}日（${WEEKDAYS[weekday_(dateStr)]}）`;
 }
 
 function parseQuery_(s) {

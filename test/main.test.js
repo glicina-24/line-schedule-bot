@@ -67,10 +67,10 @@ test('日付: daysUntilNextMonday_ は「翌週の月曜」までの日数（月
   assert.equal(gas.call('daysUntilNextMonday_', '2026-11-30'), 7); // 月
 });
 
-test('日付: shortDate_ / longDate_ の表記', () => {
+test('日付: shortDate_ の表記', () => {
   const gas = createGas();
   assert.equal(gas.call('shortDate_', '2026-11-30'), '11/30（月）');
-  assert.equal(gas.call('longDate_', '2026-12-06'), '12月6日（日）');
+  assert.equal(gas.call('shortDate_', '2026-12-06'), '12/6（日）');
 });
 
 test('parseQuery_: postback の data を分解する', () => {
@@ -79,11 +79,19 @@ test('parseQuery_: postback の data を分解する', () => {
   assert.deepEqual(gas.call('parseQuery_', ''), {});
 });
 
-// ===== 集計文 =====
-test('集計: 日付ごとの回答・人数と、有力候補日（⭕️+△が多い順→⭕️が多い順→日付順、0件の日は除外）', () => {
+// ===== 集計（Flex） =====
+/** Flex の部品の中の text を、出てくる順に集める */
+function flexTexts(node) {
+  if (!node || typeof node !== 'object') return [];
+  const own = node.type === 'text' ? [node.text] : [];
+  return own.concat(...(node.contents || []).map(flexTexts));
+}
+const SUMMARY_POLL = { poll_id: '20261130', start_date: '2026-11-30', end_date: '2026-12-06' };
+const SUMMARY_MEMBERS = [{ user_id: 'U1', display_name: 'ゆうき' }, { user_id: 'U2', display_name: 'たろう' }];
+
+test('集計: 有力候補日（○+△が多い順→○が多い順→日付順、0件の日は除外）と回答済みの人数', () => {
   const gas = createGas({ props: PROPS });
-  const poll = { poll_id: '20261130', start_date: '2026-11-30', end_date: '2026-12-06' };
-  const members = [{ user_id: 'U1', display_name: 'ゆうき' }, { user_id: 'U2', display_name: 'たろう' }];
+  const members = SUMMARY_MEMBERS.concat({ user_id: 'U3', display_name: 'はなこ' }); // はなこは未回答
   const votes = [
     { date: '2026-11-30', user_id: 'U1', answer: 'OK' },
     { date: '2026-11-30', user_id: 'U2', answer: 'MAYBE' },
@@ -92,29 +100,31 @@ test('集計: 日付ごとの回答・人数と、有力候補日（⭕️+△�
     { date: '2026-12-02', user_id: 'U1', answer: 'NG' },
     { date: '2026-12-03', user_id: 'U1', answer: 'MAYBE' },
   ];
-  const text = gas.call('buildSummaryTexts_', poll, members, votes).join('\n\n');
+  const msg = gas.call('buildSummaryMessage_', SUMMARY_POLL, members, votes);
+  assert.equal(msg.type, 'flex');
+  // 12/1（○2）→ 11/30（○1 △1）→ 12/3（△1）。12/2 は ○+△ が0なので入らない
+  assert.equal(msg.altText, '【途中集計】11/30（月）〜12/6（日） 有力候補: 12/1（火）○2△0、11/30（月）○1△1、12/3（木）○0△1');
+  assert.deepEqual(flexTexts(msg.contents.header), ['途中集計', '11/30（月）〜12/6（日）']);
+  assert.deepEqual(flexTexts(msg.contents.body), [
+    '有力候補日',
+    '1', '12/1（火）', '○ 2', '△ 0',
+    '2', '11/30（月）', '○ 1', '△ 1',
+    '3', '12/3（木）', '○ 0', '△ 1',
+    '回答済み 2 / 3人 ・ 次の投票まで変更できます',
+  ]);
+  // 候補の行の間に区切り線
+  assert.equal(msg.contents.body.contents.filter(c => c.type === 'separator').length, 2);
 
-  assert.match(text, /【集計】11\/30（月）〜12\/6（日）/);
-  assert.match(text, /https:\/\/liff\.line\.me\/123-abc\?p=20261130/);
-  assert.match(text, /■11月30日（月）\nゆうきさん ⭕️\nたろうさん △\n集計　⭕️：1人　△：1人　❌：0人　未回答：0人/);
-  assert.match(text, /■12月2日（水）\nゆうきさん ❌\nたろうさん 未回答/);
-  // 12/1（⭕️2）→ 11/30（⭕️1 △1）→ 12/3（△1）。12/2 は ⭕️+△ が0なので入らない
-  assert.match(text, /【有力候補日】\n1\. 12月1日（火）　⭕️2人 △0人\n2\. 11月30日（月）　⭕️1人 △1人\n3\. 12月3日（木）　⭕️0人 △1人$/);
+  const button = msg.contents.footer.contents[0];
+  assert.equal(button.action.label, '回答・内訳を見る');
+  assert.equal(button.action.uri, 'https://liff.line.me/123-abc?p=20261130');
 });
 
-test('集計: ⭕️・△ が1件もなければその旨を出す', () => {
+test('集計: ○・△ が1件もなければその旨を出す', () => {
   const gas = createGas({ props: PROPS });
-  const poll = { poll_id: '20261130', start_date: '2026-11-30', end_date: '2026-12-06' };
-  const text = gas.call('buildSummaryTexts_', poll, [{ user_id: 'U1', display_name: 'ゆうき' }], []).join('');
-  assert.match(text, /⭕️・△の回答がまだありません/);
-});
-
-test('packTexts_: 4,800文字を超えそうなら分割し、最大5通まで', () => {
-  const gas = createGas();
-  const p = 'あ'.repeat(3000);
-  assert.equal(gas.call('packTexts_', ['a', 'b']).length, 1);
-  assert.equal(gas.call('packTexts_', [p, p]).length, 2);
-  assert.equal(gas.call('packTexts_', Array(8).fill(p)).length, 5);
+  const msg = gas.call('buildSummaryMessage_', SUMMARY_POLL, SUMMARY_MEMBERS, [{ date: '2026-11-30', user_id: 'U1', answer: 'NG' }]);
+  assert.match(msg.altText, /○・△の回答はまだありません$/);
+  assert.deepEqual(flexTexts(msg.contents.body), ['有力候補日', '○・△の回答はまだありません', '回答済み 1 / 2人 ・ 次の投票まで変更できます']);
 });
 
 // ===== 回答の保存 =====
@@ -323,9 +333,28 @@ test('日曜: 受付中の投票を集計して push し、summarized_at を入�
   gas.call('postWeeklySummary');
   const pushes = gas.linePosts('push');
   assert.equal(pushes.length, 1);
-  assert.match(pushes[0].messages[0].text, /^【集計】11\/30（月）〜12\/6（日）/);
+  assert.equal(pushes[0].messages.length, 1);
+  assert.equal(pushes[0].messages[0].type, 'flex');
+  assert.match(pushes[0].messages[0].altText, /^【途中集計】11\/30（月）〜12\/6（日） 有力候補: 11\/30（月）○1△0$/);
   assert.equal(gas.rows('polls')[0].summarized_at, '2026-11-29 20:00:00');
   assert.equal(gas.rows('polls')[0].status, 'OPEN'); // 集計しても受付は続く
+});
+
+test('repostSummary: 同じ日に集計済みでも投稿し直し、summarized_at を更新する', () => {
+  const gas = apiGas({ now: SUN_20, sheets: { polls: [OPEN_POLL], members: MEMBERS, votes: [['20261130', 'U1', '2026-11-30', 'OK', '', '']] } });
+  gas.call('postWeeklySummary');
+  gas.call('repostSummary');
+  const pushes = gas.linePosts('push');
+  assert.equal(pushes.length, 2);
+  assert.equal(pushes[1].messages[0].type, 'flex');
+  assert.equal(gas.rows('polls')[0].summarized_at, '2026-11-29 20:00:00');
+  assert.equal(gas.rows('polls')[0].status, 'OPEN');
+});
+
+test('repostSummary: 受付中の投票がなければエラーにする', () => {
+  const gas = apiGas({ now: SUN_20, sheets: { polls: [], members: MEMBERS } });
+  assert.throws(() => gas.call('repostSummary'), /受付中の投票がありません/);
+  assert.equal(gas.linePosts('push').length, 0);
 });
 
 test('日曜: 受付中の投票がなければ何もしない', () => {

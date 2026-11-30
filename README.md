@@ -85,10 +85,11 @@ Apps Script のエディタで、上の関数一覧から選んで「実行」�
 | こんなとき | 実行する関数 |
 | --- | --- |
 | 金曜の投票が届かなかった | `repostCurrentPoll` |
-| 集計の文面を確かめたい（送信はしない） | `testSummaryLog` |
+| 日曜の集計が届かなかった・出し直したい | `repostSummary`（同じ日に集計済みでも送る） |
+| 集計の見た目を確かめたい（送信はしない） | `testSummaryLog` を実行し、ログの JSON を [Flex Message Simulator](https://developers.line.biz/flex-simulator/) に貼る |
 | 参加ボタンの案内をもう一度出したい | `postJoinButton` |
 
-`repostCurrentPoll` と `postJoinButton` は LINE の送信数（グループの人数分）を使う。無料プランは月200通まで（[spec.md の11章](spec.md#11-回数制限と上限)）。
+`repostCurrentPoll`・`repostSummary`・`postJoinButton` は LINE の送信数（グループの人数分）を使う。無料プランは月200通まで（[spec.md の11章](spec.md#11-回数制限と上限)）。
 
 #### メンバーの出入り
 
@@ -107,7 +108,7 @@ Apps Script のエディタで、上の関数一覧から選んで「実行」�
 
 ```sh
 cd ~/projects/line-schedule-bot
-npm test                         # 47件すべて通ることを確かめる
+npm test                         # 48件すべて通ることを確かめる
 git add . && git commit -m "変更内容"
 git push                         # 回答画面（docs/）が GitHub Pages に反映される
 clasp push                       # GAS（src/）を更新する
@@ -149,4 +150,5 @@ clasp push                       # GAS（src/）を更新する
 | `clasp push` で「User has not enabled the Apps Script API」 | Apps Script API がオフ | https://script.google.com/home/usersettings でオンにし、数分待つ |
 | `clasp push` したのにファイルが変わらない | 別のプロジェクトに push している | `.clasp.json` のスクリプトIDと「プロジェクトの設定」のIDを見比べる |
 | 金曜の投票が届かない | トリガーがない、または push の失敗 | 左の時計アイコンでトリガーが2つあるか確認。「実行数」でエラーを見て、`repostCurrentPoll` |
+| 日曜の集計が届かない | トリガーがない、または push の失敗（Flex の形が正しくないと LINE が 400 を返す） | 上と同じ確認のあと「実行数」のログを見て、`repostSummary` |
 | 新しい人が回答できない（メンバーだけが…と出る） | Bot のいるグループに入っていない、または別のLINEアカウント | グループに招待する。LINEログインチャネルが Messaging API と同じプロバイダーか確かめる |
