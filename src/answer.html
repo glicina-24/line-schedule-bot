@@ -34,6 +34,10 @@
     .submit { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(245,246,247,.95); border-top: 1px solid #ddd; }
     .submit button { display: block; width: 100%; max-width: 520px; margin: 0 auto; height: 48px; border: none; border-radius: 10px; background: #06C755; color: #fff; font-size: 16px; font-weight: bold; }
     .submit button:disabled { background: #b8b8b8; }
+    .complete { text-align: center; padding: 48px 16px; }
+    .complete .check { width: 64px; height: 64px; line-height: 64px; margin: 0 auto 12px; border-radius: 50%; background: #06C755; color: #fff; font-size: 34px; font-weight: bold; }
+    .complete h2 { margin: 0 0 8px; font-size: 20px; }
+    .complete p { margin: 0 0 20px; color: #555; line-height: 1.6; }
   </style>
 </head>
 <body>
@@ -64,6 +68,7 @@
     let choosing = false;
     let draft = {};       // まだ送っていない選択 { 日付: 'OK' | 'MAYBE' | 'NG' }
     let sending = false;
+    let completed = null; // 送信できた日数（完了画面を出している間）
 
     function load_() { try { return localStorage.getItem(STORE_KEY) || ''; } catch (e) { return ''; } }
     function save_(id) { try { id ? localStorage.setItem(STORE_KEY, id) : localStorage.removeItem(STORE_KEY); } catch (e) {} }
@@ -142,7 +147,10 @@
         if (res.state) state = res.state;
         if (res.ok) {
           draft = {};
-          message = { text: `${res.saved}日分の回答を送りました。`, done: true };
+          completed = res.saved;
+          render();
+          setTimeout(closeWindow_, 1200);  // 完了画面を少し見せてから閉じる
+          return;
         } else {
           if (res.error === 'not_member') { me = ''; save_(''); draft = {}; }
           if (res.error === 'closed') draft = {};
@@ -152,10 +160,16 @@
       });
     }
 
+    // 画面を閉じる（閉じられない環境では何も起きず、完了画面が残る）
+    function closeWindow_() {
+      try { window.top.close(); } catch (e) {}
+      try { window.close(); } catch (e) {}
+    }
+
     function renderSubmit() {
       const bar = document.getElementById('submitBar');
       const btn = document.getElementById('submitBtn');
-      const show = !!(me && !choosing && state && state.poll.open);
+      const show = !!(me && !choosing && !completed && state && state.poll.open);
       bar.hidden = !show;
       if (!show) return;
       const count = Object.keys(draft).length;
@@ -184,6 +198,15 @@
         return;
       }
       if (!state) { app.innerHTML = html; return; }
+
+      // 送信完了画面
+      if (completed) {
+        html += `<div class="complete"><div class="check">✓</div><h2>回答を送りました</h2>
+          <p>${completed}日分を保存しました。<br>左上の「×」で閉じてください。</p>
+          <button class="link" data-review>回答を見直す</button></div>`;
+        app.innerHTML = html;
+        return;
+      }
 
       const myName = (members.find(m => m.id === me) || {}).name || '';
       html += `<div class="bar"><span>${esc(myName)} さん</span><button class="link" data-change>名前を変える</button></div>`;
@@ -225,6 +248,7 @@
         choosing = true; message = null; render();
       }
       else if ('cancel' in t.dataset) { choosing = false; render(); }
+      else if ('review' in t.dataset) { completed = null; message = null; render(); }
     });
 
     google.script.url.getLocation(loc => {
