@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f5f6f7; color: #222; }
+    header { background: #06C755; color: #fff; padding: 14px 16px; }
+    header h1 { margin: 0; font-size: 18px; }
+    header .sub { font-size: 14px; margin-top: 2px; }
+    main { padding: 12px; max-width: 520px; margin: 0 auto; }
+    .bar { display: flex; justify-content: space-between; align-items: center; font-size: 14px; margin-bottom: 10px; }
+    .link { background: none; border: none; color: #0a7cff; font-size: 14px; padding: 4px; }
+    .notice { background: #fff3cd; border: 1px solid #f0d98a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
+    .error { background: #fde2e2; border-color: #f5b5b5; }
+    .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+    .day { display: flex; align-items: center; justify-content: space-between; }
+    .day .label { font-weight: bold; font-size: 16px; }
+    .choices { display: flex; gap: 6px; }
+    .choice { width: 52px; height: 44px; border-radius: 8px; border: 2px solid #ddd; background: #fff; font-size: 20px; }
+    .choice.on.OK { background: #d7f5e3; border-color: #06C755; }
+    .choice.on.MAYBE { background: #fff1c9; border-color: #e0a800; }
+    .choice.on.NG { background: #fde2e2; border-color: #e5484d; }
+    .choice:disabled { opacity: .5; }
+    details { margin-top: 8px; font-size: 13px; color: #555; }
+    details ul { margin: 6px 0 0; padding-left: 18px; }
+    details li.me { font-weight: bold; color: #222; }
+    .names button { display: block; width: 100%; text-align: left; padding: 14px; margin-bottom: 8px; font-size: 16px; border-radius: 8px; border: 1px solid #ddd; background: #fff; }
+    .muted { color: #777; font-size: 13px; }
+    main { padding-bottom: 90px; }
+    .badge { font-size: 11px; color: #b26b00; background: #fff1c9; border-radius: 4px; padding: 1px 5px; margin-left: 6px; font-weight: normal; }
+    .done { background: #e5f4e4; border-color: #a8d8a5; }
+    .submit { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(245,246,247,.95); border-top: 1px solid #ddd; }
+    .submit button { display: block; width: 100%; max-width: 520px; margin: 0 auto; height: 48px; border: none; border-radius: 10px; background: #06C755; color: #fff; font-size: 16px; font-weight: bold; }
+    .submit button:disabled { background: #b8b8b8; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>日程調整</h1>
+    <div class="sub" id="pollLabel">読み込み中…</div>
+  </header>
+  <main id="app"><p class="muted">読み込み中…</p></main>
+  <div class="submit" id="submitBar" hidden><button id="submitBtn" disabled>回答を送る</button></div>
+
+  <script>
+    const ANSWERS = { OK: '⭕️', MAYBE: '△', NG: '❌' };
+    const ORDER = ['OK', 'MAYBE', 'NG'];
+    const STORE_KEY = 'nittei_user_id';
+    const ERRORS = {
+      no_poll: '投票が見つかりません。',
+      not_member: '登録メンバーではありません。グループの「参加する」ボタンを押してから開き直してください。',
+      closed: 'この投票は終了しています。',
+      bad_request: '送信内容が正しくありません。',
+      server: 'サーバーでエラーが起きました。少し待ってからもう一度お試しください。',
+    };
+
+    let pollId = '';
+    let me = load_();
+    let members = [];
+    let state = null;
+    let message = null;   // { text, error, done }
+    let choosing = false;
+    let draft = {};       // まだ送っていない選択 { 日付: 'OK' | 'MAYBE' | 'NG' }
+    let sending = false;
+
+    function load_() { try { return localStorage.getItem(STORE_KEY) || ''; } catch (e) { return ''; } }
+    function save_(id) { try { id ? localStorage.setItem(STORE_KEY, id) : localStorage.removeItem(STORE_KEY); } catch (e) {} }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    // サーバーの関数を呼ぶ。失敗・応答なし・関数がない場合も、必ず画面を元に戻す
+    function call(fn, args, onOk) {
+      let finished = false;
+      const fail = (text, detail) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        sending = false;
+        message = { text: text, error: true };
+        console.error(fn, detail);
+        render();
+      };
+      const timer = setTimeout(() => fail('応答がありません。電波の良いところで、もう一度「回答を送る」を押してください。', 'timeout'), 30000);
+      try {
+        const runner = google.script.run
+          .withSuccessHandler(res => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            if (!res) return fail(ERRORS.server, 'empty response');
+            try { onOk(res); } catch (e) { fail(ERRORS.server, e); }
+          })
+          .withFailureHandler(err => fail(ERRORS.server, err));
+        if (typeof runner[fn] !== 'function') {
+          return fail('サーバー側に ' + fn + ' がありません。コードを更新して、新しいバージョンでデプロイしてください。', 'missing');
+        }
+        runner[fn].apply(runner, args);
+      } catch (e) {
+        fail(ERRORS.server, e);
+      }
+    }
+
+    function fetchState() {
+      call('apiGetState', [pollId, me], res => {
+        members = res.members || [];
+        if (res.state) state = res.state;
+        if (res.error === 'not_member') { me = ''; save_(''); }
+        if (!res.ok && res.error !== 'not_member') message = { text: ERRORS[res.error] || ERRORS.server, error: true };
+        render();
+      });
+    }
+
+    function chooseMember(id) {
+      me = id; save_(id); choosing = false; message = null; draft = {};
+      document.getElementById('app').innerHTML = '<p class="muted">読み込み中…</p>';
+      fetchState();
+    }
+
+    // ボタンを押したときは選ぶだけ（送るのは「回答を送る」）
+    function pick(date, answer) {
+      if (!state || !state.poll.open || sending) return;
+      const day = state.days.find(d => d.date === date);
+      if (!day) return;
+      if (day.mine === answer) delete draft[date];  // 送信済みと同じに戻したら変更なし
+      else draft[date] = answer;
+      message = null;
+      render();
+    }
+
+    function submit() {
+      const count = Object.keys(draft).length;
+      if (!count || sending) return;
+      sending = true;
+      message = null;
+      render();
+      call('apiSubmit', [state.poll.id, me, draft], res => {
+        sending = false;
+        if (res.state) state = res.state;
+        if (res.ok) {
+          draft = {};
+          message = { text: `${res.saved}日分の回答を送りました。`, done: true };
+        } else {
+          if (res.error === 'not_member') { me = ''; save_(''); draft = {}; }
+          if (res.error === 'closed') draft = {};
+          message = { text: ERRORS[res.error] || ERRORS.server, error: true };  // それ以外は選択を残す
+        }
+        render();
+      });
+    }
+
+    function renderSubmit() {
+      const bar = document.getElementById('submitBar');
+      const btn = document.getElementById('submitBtn');
+      const show = !!(me && !choosing && state && state.poll.open);
+      bar.hidden = !show;
+      if (!show) return;
+      const count = Object.keys(draft).length;
+      btn.disabled = sending || !count;
+      btn.textContent = sending ? '送信中…' : count ? `回答を送る（${count}日分）` : '回答を送る';
+    }
+
+    function render() {
+      renderSubmit();
+      const app = document.getElementById('app');
+      document.getElementById('pollLabel').textContent = state ? state.poll.label : '';
+      let html = '';
+      if (message) html += `<div class="notice ${message.error ? 'error' : ''} ${message.done ? 'done' : ''}">${esc(message.text)}</div>`;
+
+      // 名前選択
+      if (!me || choosing) {
+        if (!members.length) {
+          html += '<div class="notice">登録メンバーがいません。グループの「参加する」ボタンを押してください。</div>';
+        } else {
+          html += '<p>あなたの名前を選んでください（次回からは選ばなくて大丈夫です）</p><div class="names">';
+          members.forEach(m => { html += `<button data-member="${esc(m.id)}">${esc(m.name)}</button>`; });
+          html += '</div>';
+          if (choosing) html += '<button class="link" data-cancel>キャンセル</button>';
+        }
+        app.innerHTML = html;
+        return;
+      }
+      if (!state) { app.innerHTML = html; return; }
+
+      const myName = (members.find(m => m.id === me) || {}).name || '';
+      html += `<div class="bar"><span>${esc(myName)} さん</span><button class="link" data-change>名前を変える</button></div>`;
+      if (!state.poll.open) html += '<div class="notice">この投票は終了しています</div>';
+
+      if (state.poll.open && Object.keys(draft).length) {
+        html += '<div class="notice">まだ送っていない変更があります。下の「回答を送る」を押してください。</div>';
+      }
+
+      state.days.forEach(d => {
+        const selected = draft[d.date] || d.mine;
+        const badge = draft[d.date] ? '<span class="badge">未送信</span>' : '';
+        html += `<div class="card"><div class="day"><span class="label">${esc(d.label)}${badge}</span><div class="choices">`;
+        ORDER.forEach(a => {
+          html += `<button class="choice ${a} ${selected === a ? 'on' : ''}" data-date="${d.date}" data-answer="${a}" ${state.poll.open && !sending ? '' : 'disabled'}>${ANSWERS[a]}</button>`;
+        });
+        const c = d.count;
+        html += `</div></div><details><summary>⭕️${c.OK} △${c.MAYBE} ❌${c.NG} 未回答${c.NONE}</summary><ul>`;
+        d.people.forEach(p => {
+          html += `<li class="${p.me ? 'me' : ''}">${esc(p.name)}：${p.answer ? ANSWERS[p.answer] : '未回答'}</li>`;
+        });
+        html += '</ul></details></div>';
+      });
+      app.innerHTML = html;
+    }
+
+    document.addEventListener('click', e => {
+      const t = e.target.closest('button');
+      if (!t) return;
+      if (t.id === 'submitBtn') submit();
+      else if (t.dataset.member) chooseMember(t.dataset.member);
+      else if (t.dataset.answer) pick(t.dataset.date, t.dataset.answer);
+      else if ('change' in t.dataset) {
+        if (Object.keys(draft).length) {
+          message = { text: '送っていない変更があります。先に「回答を送る」を押してください。', error: true };
+          render();
+          return;
+        }
+        choosing = true; message = null; render();
+      }
+      else if ('cancel' in t.dataset) { choosing = false; render(); }
+    });
+
+    google.script.url.getLocation(loc => {
+      pollId = (loc.parameter && loc.parameter.p) || '';
+      fetchState();
+    });
+  </script>
+</body>
+</html>

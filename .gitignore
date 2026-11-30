@@ -1,0 +1,11 @@
+# clasp（scriptId は各自の環境で設定する）
+.clasp.json
+.clasprc.json
+
+# OS / エディタ
+.DS_Store
+.vscode/
+.idea/
+
+# Node
+node_modules/
