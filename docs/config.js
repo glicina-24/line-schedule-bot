@@ -3,5 +3,5 @@ window.APP_CONFIG = {
   // LINE Developers の LIFF タブに出ている LIFF ID（例: 1234567890-AbCdEfGh）
   LIFF_ID: '2012781919-iaUdBXZe',
   // GAS のデプロイ画面に出ている /exec のURL
-  API_URL: 'https://script.google.com/macros/s/AKfycbyIglPC9I5mDmYFLaa__mJwMHfHQfv2vV94_C_7iGPNKTxCNTdnr_cxN2by96lw400-Qw/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbzVxmcctWInVsjWIZWWuQRwXgAdk1-eoZhS84os59cwdqU1IqBjkETiQ91h9LTZ9u26XQ/exec',
 };
