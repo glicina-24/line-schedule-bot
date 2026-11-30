@@ -5,7 +5,7 @@
  *   - createWeeklyPoll   : 毎週金曜20時（トリガー）翌週月〜日の投票を作成し、前回を終了
  *   - postWeeklySummary  : 毎週日曜20時（トリガー）受付中の投票を集計して投稿
  *   - doPost             : LINE Webhook（参加ボタン / グループ参加・退出）
- *   - doGet              : 回答画面（answer.html）を返す。?p=投票ID
+ *   - doGet              : 回答画面（answer.html + style.html）を返す。?p=投票ID
  *       画面からは google.script.run で apiGetState / apiSubmit を呼ぶ
  *
  * 初回だけ手動で実行するもの
@@ -45,9 +45,15 @@ const MAX_TEXT = 4800; // LINEのテキスト上限5,000文字に余裕を持た
 
 // ===== 回答画面（Webページ） =====
 function doGet(e) {
-  return HtmlService.createHtmlOutputFromFile('answer')
+  return HtmlService.createTemplateFromFile('answer') // テンプレートとして読み、style.html を差し込む
+    .evaluate()
     .setTitle('日程調整')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/** answer.html から <?!= include_('style'); ?> で呼ぶ。別のHTMLファイルの中身をそのまま差し込む */
+function include_(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
 
 /**

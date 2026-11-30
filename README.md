@@ -11,7 +11,8 @@ GAS + スプレッドシート + LINE Messaging API で、グループの翌週�
 | パス | 内容 |
 | --- | --- |
 | `src/main.js` | サーバー側の処理（doGet / doPost / トリガー / シート操作） |
-| `src/answer.html` | 回答画面 |
+| `src/answer.html` | 回答画面（HTMLとJS） |
+| `src/style.html` | 回答画面のCSS（`include_('style')` で answer.html に差し込む） |
 | `src/appsscript.json` | GASのマニフェスト（タイムゾーン、ウェブアプリ設定） |
 
 ## 初回セットアップ（clasp）

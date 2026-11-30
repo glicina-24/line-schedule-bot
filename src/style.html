@@ -1,0 +1,71 @@
+<style>
+  /* ===== 土台 ===== */
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f5f6f7; color: #222; }
+  header { background: #06C755; color: #fff; padding: 14px 16px; }
+  header h1 { margin: 0; font-size: 18px; }
+  header .sub { font-size: 14px; margin-top: 2px; }
+  main { padding: 12px 12px 90px; max-width: 520px; margin: 0 auto; }
+  .muted { color: #777; font-size: 13px; }
+  .link { background: none; border: none; color: #0a7cff; font-size: 14px; padding: 4px; }
+
+  /* ===== 回答の色（⭕️/△/❌ の代わりに同じ線のアイコンで統一） ===== */
+  :root { --ok: #06a04a; --ok-bg: #e3f6ea; --maybe: #c98a00; --maybe-bg: #fff3d1; --ng: #d93b3f; --ng-bg: #fde6e6; --none: #8a8f98; --none-bg: #eef0f2; }
+  .icon { width: 1em; height: 1em; vertical-align: -0.125em; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+  .OK { color: var(--ok); }
+  .MAYBE { color: var(--maybe); }
+  .NG { color: var(--ng); }
+  .NONE { color: var(--none); }
+
+  /* ===== お知らせ ===== */
+  .notice { background: #fff3cd; border: 1px solid #f0d98a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
+  .notice.error { background: #fde2e2; border-color: #f5b5b5; }
+
+  /* ===== 名前・名前選択 ===== */
+  .bar { display: flex; justify-content: space-between; align-items: center; font-size: 14px; margin-bottom: 10px; }
+  .names button { display: block; width: 100%; text-align: left; padding: 14px; margin-bottom: 8px; font-size: 16px; border-radius: 8px; border: 1px solid #ddd; background: #fff; }
+
+  /* ===== 日付カード ===== */
+  .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .day { display: flex; align-items: center; justify-content: space-between; }
+  .day .label { font-weight: bold; font-size: 16px; }
+  .badge { font-size: 11px; color: #b26b00; background: #fff1c9; border-radius: 4px; padding: 1px 5px; margin-left: 6px; font-weight: normal; }
+
+  .choices { display: flex; gap: 6px; }
+  .choice { width: 52px; height: 44px; border-radius: 8px; border: 2px solid #ddd; background: #fff; font-size: 22px; color: #b5b9bf; }
+  .choice.on.OK { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+  .choice.on.MAYBE { background: var(--maybe-bg); border-color: var(--maybe); color: var(--maybe); }
+  .choice.on.NG { background: var(--ng-bg); border-color: var(--ng); color: var(--ng); }
+  .choice:disabled { opacity: .5; }
+
+  /* ===== 回答の内訳 ===== */
+  .breakdown { margin-top: 10px; }
+  .breakdown summary { list-style: none; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .breakdown summary::-webkit-details-marker { display: none; }
+  .breakdown summary::after { content: "内訳 ▾"; margin-left: auto; font-size: 12px; color: #0a7cff; }
+  .breakdown[open] summary::after { content: "閉じる ▴"; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; min-width: 44px; justify-content: center; padding: 3px 8px; border-radius: 999px; font-size: 13px; font-weight: bold; }
+  .chip.OK { background: var(--ok-bg); }
+  .chip.MAYBE { background: var(--maybe-bg); }
+  .chip.NG { background: var(--ng-bg); }
+  .chip.NONE { background: var(--none-bg); font-weight: normal; }
+  .chip.zero { opacity: .45; }
+
+  .groups { margin: 8px 0 0; padding: 8px 0 0; border-top: 1px solid #eee; }
+  .group { display: flex; gap: 8px; padding: 4px 0; font-size: 14px; line-height: 1.5; }
+  .group .head { flex: 0 0 64px; display: flex; align-items: center; gap: 4px; font-weight: bold; font-size: 13px; }
+  .group .people { color: #333; }
+  .group .me { font-weight: bold; text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ===== 送信ボタン ===== */
+  .submit { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(245,246,247,.95); border-top: 1px solid #ddd; }
+  .submit button { display: block; width: 100%; max-width: 520px; margin: 0 auto; height: 48px; border: none; border-radius: 10px; background: #06C755; color: #fff; font-size: 16px; font-weight: bold; }
+  .submit button:disabled { background: #b8b8b8; }
+  .bar-error { max-width: 520px; margin: 0 auto 8px; padding: 8px 10px; border-radius: 8px; background: #fde2e2; border: 1px solid #f5b5b5; color: #a32020; font-size: 13px; }
+
+  /* ===== 完了画面 ===== */
+  .complete { text-align: center; padding: 48px 16px; }
+  .complete .check { width: 64px; height: 64px; line-height: 64px; margin: 0 auto 12px; border-radius: 50%; background: #06C755; color: #fff; font-size: 34px; font-weight: bold; }
+  .complete h2 { margin: 0 0 8px; font-size: 20px; }
+  .complete p { margin: 0 0 20px; color: #555; line-height: 1.6; }
+</style>

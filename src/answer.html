@@ -3,42 +3,7 @@
 <head>
   <base target="_top">
   <meta charset="utf-8">
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f5f6f7; color: #222; }
-    header { background: #06C755; color: #fff; padding: 14px 16px; }
-    header h1 { margin: 0; font-size: 18px; }
-    header .sub { font-size: 14px; margin-top: 2px; }
-    main { padding: 12px; max-width: 520px; margin: 0 auto; }
-    .bar { display: flex; justify-content: space-between; align-items: center; font-size: 14px; margin-bottom: 10px; }
-    .link { background: none; border: none; color: #0a7cff; font-size: 14px; padding: 4px; }
-    .notice { background: #fff3cd; border: 1px solid #f0d98a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
-    .error { background: #fde2e2; border-color: #f5b5b5; }
-    .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
-    .day { display: flex; align-items: center; justify-content: space-between; }
-    .day .label { font-weight: bold; font-size: 16px; }
-    .choices { display: flex; gap: 6px; }
-    .choice { width: 52px; height: 44px; border-radius: 8px; border: 2px solid #ddd; background: #fff; font-size: 20px; }
-    .choice.on.OK { background: #d7f5e3; border-color: #06C755; }
-    .choice.on.MAYBE { background: #fff1c9; border-color: #e0a800; }
-    .choice.on.NG { background: #fde2e2; border-color: #e5484d; }
-    .choice:disabled { opacity: .5; }
-    details { margin-top: 8px; font-size: 13px; color: #555; }
-    details ul { margin: 6px 0 0; padding-left: 18px; }
-    details li.me { font-weight: bold; color: #222; }
-    .names button { display: block; width: 100%; text-align: left; padding: 14px; margin-bottom: 8px; font-size: 16px; border-radius: 8px; border: 1px solid #ddd; background: #fff; }
-    .muted { color: #777; font-size: 13px; }
-    main { padding-bottom: 90px; }
-    .badge { font-size: 11px; color: #b26b00; background: #fff1c9; border-radius: 4px; padding: 1px 5px; margin-left: 6px; font-weight: normal; }
-    .done { background: #e5f4e4; border-color: #a8d8a5; }
-    .submit { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(245,246,247,.95); border-top: 1px solid #ddd; }
-    .submit button { display: block; width: 100%; max-width: 520px; margin: 0 auto; height: 48px; border: none; border-radius: 10px; background: #06C755; color: #fff; font-size: 16px; font-weight: bold; }
-    .submit button:disabled { background: #b8b8b8; }
-    .complete { text-align: center; padding: 48px 16px; }
-    .complete .check { width: 64px; height: 64px; line-height: 64px; margin: 0 auto 12px; border-radius: 50%; background: #06C755; color: #fff; font-size: 34px; font-weight: bold; }
-    .complete h2 { margin: 0 0 8px; font-size: 20px; }
-    .complete p { margin: 0 0 20px; color: #555; line-height: 1.6; }
-  </style>
+  <?!= include_('style'); ?>
 </head>
 <body>
   <header>
@@ -46,11 +11,21 @@
     <div class="sub" id="pollLabel">読み込み中…</div>
   </header>
   <main id="app"><p class="muted">読み込み中…</p></main>
-  <div class="submit" id="submitBar" hidden><button id="submitBtn" disabled>回答を送る</button></div>
+  <div class="submit" id="submitBar" hidden>
+    <div class="bar-error" id="barError" hidden></div>
+    <button id="submitBtn" disabled>回答を送る</button>
+  </div>
 
   <script>
-    const ANSWERS = { OK: '⭕️', MAYBE: '△', NG: '❌' };
     const ORDER = ['OK', 'MAYBE', 'NG'];
+    const LABELS = { OK: '参加', MAYBE: '未定', NG: '不参加', NONE: '未回答' };
+    // ⭕️/△/❌ は絵文字と記号が混ざって見た目がそろわないので、同じ線の太さのアイコンで描く
+    const ICONS = {
+      OK: '<svg class="icon" viewBox="0 0 24 24" aria-label="⭕️"><circle cx="12" cy="12" r="8.5"/></svg>',
+      MAYBE: '<svg class="icon" viewBox="0 0 24 24" aria-label="△"><path d="M12 3.8 21 19.5H3z"/></svg>',
+      NG: '<svg class="icon" viewBox="0 0 24 24" aria-label="❌"><path d="M5.5 5.5l13 13M18.5 5.5l-13 13"/></svg>',
+      NONE: '<svg class="icon" viewBox="0 0 24 24" aria-label="未回答"><path d="M6 12h12"/></svg>',
+    };
     const STORE_KEY = 'nittei_user_id';
     const ERRORS = {
       no_poll: '投票が見つかりません。',
@@ -88,7 +63,7 @@
         message = { text: text, error: true };
         console.error(fn, detail);
         render();
-        window.scrollTo(0, 0);
+        revealError_();
       };
       const timer = setTimeout(() => fail('応答がありません。電波の良いところで、もう一度「回答を送る」を押してください。', 'timeout'), 30000);
       try {
@@ -150,7 +125,6 @@
           draft = {};
           completed = res.saved;
           render();
-          window.scrollTo(0, 0);  // 下までスクロールしていても完了画面が見えるように
           setTimeout(closeWindow_, 1200);  // 完了画面を少し見せてから閉じる
           return;
         } else {
@@ -159,7 +133,7 @@
           message = { text: ERRORS[res.error] || ERRORS.server, error: true };  // それ以外は選択を残す
         }
         render();
-        window.scrollTo(0, 0);  // エラー表示は画面の上に出るので見える位置へ
+        if (message && message.error) revealError_();
       });
     }
 
@@ -169,15 +143,43 @@
       try { window.close(); } catch (e) {}
     }
 
+    // エラーを見える位置に出す。上のお知らせへスクロールし、送信ボタンの上にも同じ文を出す
+    // （GASの枠の中ではスクロールが効かない端末があるため、ボタンの上は必ず見える保険）
+    function revealError_() {
+      const el = document.querySelector('.notice.error');
+      if (!el) return;
+      try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { el.scrollIntoView(); }
+    }
+
     function renderSubmit() {
       const bar = document.getElementById('submitBar');
       const btn = document.getElementById('submitBtn');
       const show = !!(me && !choosing && !completed && state && state.poll.open);
       bar.hidden = !show;
       if (!show) return;
+      const barError = document.getElementById('barError');
+      barError.hidden = !(message && message.error);
+      barError.textContent = message && message.error ? message.text : '';
       const count = Object.keys(draft).length;
       btn.disabled = sending || !count;
       btn.textContent = sending ? '送信中…' : count ? `回答を送る（${count}日分）` : '回答を送る';
+    }
+
+    // 日付ごとの内訳: 人数のチップ（押すと開く）＋ 回答ごとに名前をまとめた一覧
+    function renderBreakdown(d) {
+      const kinds = ORDER.concat('NONE');
+      const chips = kinds.map(k => {
+        const n = d.count[k];
+        const mark = k === 'NONE' ? '未回答 ' : ICONS[k];  // 「− 1」はマイナスに見えるので文字にする
+        return `<span class="chip ${k} ${n ? '' : 'zero'}">${mark}${n}</span>`;
+      }).join('');
+      const groups = kinds.map(k => {
+        const people = d.people.filter(p => (p.answer || 'NONE') === k);
+        if (!people.length) return '';
+        const names = people.map(p => `<span class="${p.me ? 'me' : ''}">${esc(p.name)}</span>`).join('、');
+        return `<div class="group"><span class="head ${k}">${ICONS[k]}${LABELS[k]}</span><span class="people">${names}</span></div>`;
+      }).join('');
+      return `<details class="breakdown"><summary>${chips}</summary><div class="groups">${groups}</div></details>`;
     }
 
     function render() {
@@ -224,14 +226,9 @@
         const badge = draft[d.date] ? '<span class="badge">未送信</span>' : '';
         html += `<div class="card"><div class="day"><span class="label">${esc(d.label)}${badge}</span><div class="choices">`;
         ORDER.forEach(a => {
-          html += `<button class="choice ${a} ${selected === a ? 'on' : ''}" data-date="${d.date}" data-answer="${a}" ${state.poll.open && !sending ? '' : 'disabled'}>${ANSWERS[a]}</button>`;
+          html += `<button class="choice ${a} ${selected === a ? 'on' : ''}" data-date="${d.date}" data-answer="${a}" aria-label="${LABELS[a]}" ${state.poll.open && !sending ? '' : 'disabled'}>${ICONS[a]}</button>`;
         });
-        const c = d.count;
-        html += `</div></div><details><summary>⭕️${c.OK} △${c.MAYBE} ❌${c.NG} 未回答${c.NONE}</summary><ul>`;
-        d.people.forEach(p => {
-          html += `<li class="${p.me ? 'me' : ''}">${esc(p.name)}：${p.answer ? ANSWERS[p.answer] : '未回答'}</li>`;
-        });
-        html += '</ul></details></div>';
+        html += '</div></div>' + renderBreakdown(d) + '</div>';
       });
       app.innerHTML = html;
     }
@@ -246,6 +243,7 @@
         if (Object.keys(draft).length) {
           message = { text: '送っていない変更があります。先に「回答を送る」を押してください。', error: true };
           render();
+          revealError_();
           return;
         }
         choosing = true; message = null; render();
