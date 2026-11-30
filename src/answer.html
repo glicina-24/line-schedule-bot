@@ -88,6 +88,7 @@
         message = { text: text, error: true };
         console.error(fn, detail);
         render();
+        window.scrollTo(0, 0);
       };
       const timer = setTimeout(() => fail('応答がありません。電波の良いところで、もう一度「回答を送る」を押してください。', 'timeout'), 30000);
       try {
@@ -149,6 +150,7 @@
           draft = {};
           completed = res.saved;
           render();
+          window.scrollTo(0, 0);  // 下までスクロールしていても完了画面が見えるように
           setTimeout(closeWindow_, 1200);  // 完了画面を少し見せてから閉じる
           return;
         } else {
@@ -157,6 +159,7 @@
           message = { text: ERRORS[res.error] || ERRORS.server, error: true };  // それ以外は選択を残す
         }
         render();
+        window.scrollTo(0, 0);  // エラー表示は画面の上に出るので見える位置へ
       });
     }
 
