@@ -4,12 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createGas } = require('./helpers/gas');
 
-const FRI_20 = new Date('2026-11-27T20:00:00+09:00'); // 金曜20時（投票作成のトリガー）
+const THU_20 = new Date('2026-11-26T20:00:00+09:00'); // 木曜20時（投票作成のトリガー）
 const SUN_20 = new Date('2026-11-29T20:00:00+09:00'); // 日曜20時（集計のトリガー）
 const PROPS = { CHANNEL_ACCESS_TOKEN: 'token', GROUP_ID: 'G1', LIFF_ID: '123-abc', LOGIN_CHANNEL_ID: '999' };
 
 // 受付中の投票（11/30〜12/6）
-const OPEN_POLL = ['20261130', '2026-11-30', '2026-12-06', 'OPEN', '2026-11-27 20:00:00', '', ''];
+const OPEN_POLL = ['20261130', '2026-11-30', '2026-12-06', 'OPEN', '2026-11-26 20:00:00', '', ''];
 const MEMBERS = [
   ['U1', 'ゆうき', '2026-11-01 10:00:00', 'TRUE', ''],
   ['U2', 'たろう', '2026-11-02 10:00:00', 'TRUE', ''],
@@ -45,7 +45,7 @@ const TOKENS = {
 
 function apiGas(extra = {}) {
   return createGas(Object.assign({
-    now: FRI_20,
+    now: THU_20,
     props: PROPS,
     sheets: { polls: [OPEN_POLL], members: MEMBERS },
     fetch: lineFetch({ tokens: TOKENS, groupMembers: { U1: 'ゆうき', U2: 'たろう', U3: 'はなこ' } }),
@@ -289,15 +289,15 @@ test('Webhook: グループ参加で登録、退出で active を FALSE にす�
   assert.equal(m.registered_at, registeredAt);
 });
 
-// ===== 金曜: 投票作成 =====
-test('金曜: 翌週月〜日の投票を作り、前回を終了し、終了通知と投票を1回の push で送る', () => {
+// ===== 木曜: 投票作成 =====
+test('木曜: 翌週月〜日の投票を作り、前回を終了し、終了通知と投票を1回の push で送る', () => {
   const prev = ['20261123', '2026-11-23', '2026-11-29', 'OPEN', '', '', ''];
   const gas = apiGas({ sheets: { polls: [prev], members: MEMBERS } });
   gas.call('createWeeklyPoll');
 
   const polls = gas.rows('polls');
   assert.equal(polls[0].status, 'CLOSED');
-  assert.equal(polls[0].closed_at, '2026-11-27 20:00:00');
+  assert.equal(polls[0].closed_at, '2026-11-26 20:00:00');
   assert.deepEqual([polls[1].poll_id, polls[1].start_date, polls[1].end_date, polls[1].status],
     ['20261130', '2026-11-30', '2026-12-06', 'OPEN']);
 
@@ -310,7 +310,7 @@ test('金曜: 翌週月〜日の投票を作り、前回を終了し、終了通
   assert.equal(poll.contents.footer.contents[0].action.uri, 'https://liff.line.me/123-abc?p=20261130');
 });
 
-test('金曜: 同じ週の投票が作成済みなら何もしない（トリガーの二重実行対策）', () => {
+test('木曜: 同じ週の投票が作成済みなら何もしない（トリガーの二重実行対策）', () => {
   const gas = apiGas({ sheets: { polls: [], members: MEMBERS } });
   gas.call('createWeeklyPoll');
   gas.call('createWeeklyPoll');
@@ -318,12 +318,23 @@ test('金曜: 同じ週の投票が作成済みなら何もしない（トリガ
   assert.equal(gas.linePosts('push').length, 1);
 });
 
-test('金曜: LIFF_ID が未設定なら、シートを変える前にエラーで止まる', () => {
+test('木曜: LIFF_ID が未設定なら、シートを変える前にエラーで止まる', () => {
   const gas = apiGas({ props: Object.assign({}, PROPS, { LIFF_ID: '' }), sheets: { polls: [OPEN_POLL], members: MEMBERS } });
   assert.throws(() => gas.call('createWeeklyPoll'), /LIFF_ID/);
   assert.equal(gas.rows('polls').length, 1);
   assert.equal(gas.rows('polls')[0].status, 'OPEN');
   assert.equal(gas.linePosts('push').length, 0);
+});
+
+// ===== トリガー =====
+test('setupTriggers: 木曜20時の投票作成と日曜20時の集計を作り直す（古いものは消し、ほかのトリガーは残す）', () => {
+  const gas = createGas({ triggers: ['createWeeklyPoll', 'postWeeklySummary', 'otherJob'] });
+  gas.call('setupTriggers');
+  assert.deepEqual(gas.triggers.map(t => ({ ...t })), [
+    { handler: 'otherJob' },
+    { handler: 'createWeeklyPoll', weekDay: 'THURSDAY', hour: 20, tz: 'Asia/Tokyo' },
+    { handler: 'postWeeklySummary', weekDay: 'SUNDAY', hour: 20, tz: 'Asia/Tokyo' },
+  ]);
 });
 
 // ===== 日曜: 集計 =====

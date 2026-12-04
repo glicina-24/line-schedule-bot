@@ -2,18 +2,18 @@
  * LINE日程調整Bot（GAS + スプレッドシート + LINE Messaging API）
  *
  * 入口
- *   - createWeeklyPoll   : 毎週金曜20時（トリガー）翌週月〜日の投票を作成し、前回を終了
+ *   - createWeeklyPoll   : 毎週木曜20時（トリガー）翌週月〜日の投票を作成し、前回を終了
  *   - postWeeklySummary  : 毎週日曜20時（トリガー）受付中の投票を集計して投稿
  *   - doPost             : ① LINE Webhook（参加ボタン / グループ参加・退出）
  *                          ② 回答画面（GitHub Pages の LIFF）からのAPI（action: get / submit）
  *
  * 初回だけ手動で実行するもの
  *   - setupSheets        : polls / members / votes シートを作る
- *   - setupTriggers      : 金曜・日曜のトリガーを作る
+ *   - setupTriggers      : 木曜・日曜のトリガーを作る
  *   - postJoinButton     : 「参加」ボタン付きの案内を投稿する（push 1回）
  *
  * 予備（手動実行）
- *   - repostCurrentPoll  : 受付中の投票を投稿し直す（金曜の push が失敗したとき）
+ *   - repostCurrentPoll  : 受付中の投票を投稿し直す（木曜の push が失敗したとき）
  *   - repostSummary      : 受付中の投票の集計をすぐ投稿する（同じ日に集計済みでも送る）
  *   - testSummaryLog     : 集計の Flex をログに出すだけ（送信しない）
  *
@@ -322,7 +322,7 @@ function fetchDisplayName_(userId) {
   return '不明';
 }
 
-// ===== 金曜: 投票作成 =====
+// ===== 木曜: 投票作成 =====
 function createWeeklyPoll() {
   liffUrl_(); // LIFF_ID の設定ミスなら、シートを変える前に止める
   const today = todayStr_();
@@ -567,7 +567,7 @@ function setupTriggers() {
     .filter(t => handlers.indexOf(t.getHandlerFunction()) >= 0)
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('createWeeklyPoll').timeBased()
-    .onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(20).inTimezone(TZ).create();
+    .onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(20).inTimezone(TZ).create();
   ScriptApp.newTrigger('postWeeklySummary').timeBased()
     .onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(20).inTimezone(TZ).create();
 }

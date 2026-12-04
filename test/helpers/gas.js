@@ -87,6 +87,7 @@ function createGas(opts = {}) {
       .replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
   }
 
+  const triggers = (opts.triggers || []).map(h => ({ handler: h }));
   const ctx = {
     console: opts.console || { log() {}, warn() {}, error() {} },
     Date: FakeDate,
@@ -105,6 +106,23 @@ function createGas(opts = {}) {
       }),
     },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
+    // トリガー: 作ったものを triggers に { handler, weekDay, hour, tz } で残す
+    ScriptApp: {
+      WeekDay: { MONDAY: 'MONDAY', TUESDAY: 'TUESDAY', WEDNESDAY: 'WEDNESDAY', THURSDAY: 'THURSDAY', FRIDAY: 'FRIDAY', SATURDAY: 'SATURDAY', SUNDAY: 'SUNDAY' },
+      getProjectTriggers: () => triggers.map(t => ({ getHandlerFunction: () => t.handler, _t: t })),
+      deleteTrigger: x => { triggers.splice(triggers.indexOf(x._t), 1); },
+      newTrigger: handler => {
+        const t = { handler };
+        const b = {
+          timeBased: () => b,
+          onWeekDay: d => { t.weekDay = d; return b; },
+          atHour: h => { t.hour = h; return b; },
+          inTimezone: z => { t.tz = z; return b; },
+          create: () => { triggers.push(t); return t; },
+        };
+        return b;
+      },
+    },
     UrlFetchApp: {
       fetch(url, options) {
         fetchLog.push({ url, options, payload: parsePayload(options) });
@@ -140,6 +158,7 @@ function createGas(opts = {}) {
     ctx,
     props,
     fetchLog,
+    triggers,
     sheets,
     HEADERS,
     setNow: d => { now = d; },
